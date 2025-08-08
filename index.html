@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Pupsik Wordle+</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  :root{
+    --bg:#ffedf3; --text:#5a2141; --accent:#c77fa2;
+    --tile:#ffe8f0; --tile-br:#d6a3bd;
+    --absent:#bfa3b1; --present:#f2c14e; --correct:#6aaa64;
+    --key:#e8b9cc; --key-text:#41142d;
+  }
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,Inter,Roboto,Segoe UI,Arial}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--text);display:flex;flex-direction:column;align-items:center}
+  header{width:100%;padding:12px 16px;border-bottom:2px dashed var(--accent);text-align:center;font-weight:800;letter-spacing:.08em;position:sticky;top:0;background:var(--bg);z-index:5}
+  #topbar{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:8px 0}
+  #msg{min-height:24px;font-weight:700}
+  #stats{font-variant-numeric:tabular-nums;opacity:.85}
+  button{background:var(--accent);color:#fff;border:none;border-radius:10px;padding:8px 12px;font-weight:800}
+  #game{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(600px,100%);padding:8px}
+  #board{display:grid;gap:6px;margin-top:6px;width:100%;justify-items:center}
+  .row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  .tile{
+    width:min(62px,15vw);height:min(62px,15vw);
+    display:flex;align-items:center;justify-content:center;
+    background:var(--tile);border:2px solid var(--tile-br);border-radius:12px;
+    font-weight:900;font-size:clamp(20px,6vw,32px);text-transform:uppercase;
+  }
+  .tile.filled{border-color:#c989ad}
+  .tile.absent{background:var(--absent);border-color:var(--absent);color:#fff}
+  .tile.present{background:var(--present);border-color:var(--present);color:#fff}
+  .tile.correct{background:var(--correct);border-color:var(--correct);color:#fff}
+  .shake{animation:shake .2s 2}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+
+  /* MUCH nicer keyboard: 3 centered rows, evenly spaced keys */
+  #kb{width:100%;max-width:600px;display:flex;flex-direction:column;gap:8px;padding:8px}
+  .kb-row{display:flex;justify-content:center;gap:6px}
+  .key{
+    flex:0 0 auto; min-width:36px; padding:12px 10px;
+    background:var(--key); color:var(--key-text); border:none; border-radius:10px; font-weight:800;
+  }
+  .key.wide{min-width:70px; padding:12px 14px}
+  .key.tall:active{transform:translateY(1px)}
+  .key.used{filter:saturate(.85);opacity:.95}
+  #wallet{display:flex;align-items:center;gap:8px}
+  #coins{font-weight:900}
+  .shop{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  .chip{background:#ffd0e3;color:#4a1c37;border:2px solid #f0a6c0;border-radius:999px;padding:6px 10px;font-weight:800}
+  .chip small{opacity:.8;font-weight:700}
+  footer{height:8px}
+  /* cute floaters */
+  .float{position:fixed;pointer-events:none;opacity:.12;font-size:44px;animation:drift 18s linear infinite}
+  .f1{left:5%;bottom:10%} .f2{left:20%;bottom:30%;animation-duration:22s}
+  .f3{right:12%;bottom:20%;animation-duration:21s} .f4{left:55%;bottom:12%;animation-duration:26s}
+  @keyframes drift{0%{transform:translateY(0)}100%{transform:translateY(-120vh)}}
+</style>
+</head>
+<body>
+  <span class="float f1">❤️</span><span class="float f2">👶</span>
+  <span class="float f3">💖</span><span class="float f4">🍼</span>
+
+  <header>PUPSIK WORDLE+</header>
+  <div id="game">
+    <div id="topbar">
+      <div id="msg"></div>
+      <div id="stats"></div>
+      <div id="wallet">💰 <span id="coins">0</span></div>
+      <button id="new" title="Next word">⏭ Next</button>
+    </div>
+
+    <div id="board"></div>
+
+    <!-- SHOP / BOOSTERS -->
+    <div class="shop">
+      <button class="chip" id="b-reveal" title="Reveal a correct letter">Reveal Letter – 25💰</button>
+      <button class="chip" id="b-extra"  title="One more guess">Extra Guess – 40💰</button>
+      <button class="chip" id="b-remove" title="Remove 3 wrong letters">Remove 3 Letters – 20💰</button>
+    </div>
+
+    <div id="kb"></div>
+  </div>
+  <footer></footer>
+
+  <!-- sounds -->
+  <audio id="snd-type" src="sounds/type.mp3" preload="auto"></audio>
+  <audio id="snd-win"  src="sounds/win.mp3" preload="auto"></audio>
+  <audio id="snd-lose" src="sounds/lose.mp3" preload="auto"></audio>
+
+<script>
+const WORD_LENGTH = 5;
+let MAX_GUESSES = 6;
+
+/* --- coins & storage --- */
+const store = (k,v)=>localStorage.setItem(k,JSON.stringify(v));
+const load  = (k,d)=>JSON.parse(localStorage.getItem(k)||JSON.stringify(d));
+const stats = ()=>load("pup_stats",{played:0,wins:0,streak:0,best:0});
+const setStats = s=>store("pup_stats",s);
+const getCoins = ()=>Number(load("pup_coins",0));
+const setCoins = v=>store("pup_coins",Math.max(0,Math.floor(v)));
+
+const el = s=>document.querySelector(s);
+const msg = t=>el("#msg").textContent = t||"";
+const sType=el("#snd-type"), sWin=el("#snd-win"), sLose=el("#snd-lose");
+const play=(a)=>{ a.currentTime=0; a.play().catch(()=>{}); };
+
+let WORDS = [];          // full valid list
+let ANSWERS = [];        // pool for secrets (subset, default = WORDS)
+let pool=[], secret="";
+let row=0, col=0, board=[], locked=false;
+
+/* ---- UI build ---- */
+function renderStats(){
+  const s=stats();
+  el("#stats").textContent=`Played ${s.played} · Wins ${s.wins} · Streak ${s.streak} · Best ${s.best}`;
+  el("#coins").textContent=getCoins();
+}
+function buildBoard(){
+  const b = el("#board");
+  b.innerHTML=""; b.style.gridTemplateRows=`repeat(${MAX_GUESSES},1fr)`;
+  for(let r=0;r<MAX_GUESSES;r++){
+    const d=document.createElement("div"); d.className="row";
+    for(let c=0;c<WORD_LENGTH;c++){ const t=document.createElement("div"); t.className="tile"; d.appendChild(t); }
+    b.appendChild(d);
+  }
+}
+function setTile(r,c,ch,cls=""){
+  const t=el("#board").children[r].children[c];
+  t.textContent=ch||"";
+  t.className="tile"+(ch?" filled":"")+(cls?" "+cls:"");
+}
+function buildKeyboard(){
+  const kb=el("#kb"); kb.innerHTML="";
+  const rows=[["q","w","e","r","t","y","u","i","o","p"],["a","s","d","f","g","h","j","k","l"],["Enter","z","x","c","v","b","n","m","Back"]];
+  rows.forEach((arr,idx)=>{
+    const r=document.createElement("div"); r.className="kb-row";
+    arr.forEach(k=>{
+      const b=document.createElement("button");
+      b.className="key tall"; b.textContent=(k==="Back"?"⌫":k);
+      if(k==="Enter"||k==="Back") b.classList.add("wide");
+      b.onclick=()=>onKey(k);
+      r.appendChild(b);
+    });
+    kb.appendChild(r);
+  });
+}
+
+/* ---- game flow ---- */
+function saveStat(win){
+  const s=stats(); s.played++; if(win){ s.wins++; s.streak++; s.best=Math.max(s.best,s.streak);} else {s.streak=0;}
+  setStats(s); renderStats();
+}
+function pickSecret(){ if(pool.length===0) pool=[...ANSWERS]; secret=pool.splice(Math.random()*pool.length|0,1)[0]; }
+function startRound(){
+  locked=false; msg(""); row=0; col=0; MAX_GUESSES=6;
+  board=Array.from({length:MAX_GUESSES},()=>Array(WORD_LENGTH).fill(""));
+  buildBoard(); buildKeyboard(); renderStats();
+}
+function finish(win){
+  locked=true; saveStat(win);
+  if(win){
+    // coins: base 10, bonus by remaining guesses + streak
+    const s=stats(); const earn=10 + (MAX_GUESSES-1-row)*2 + Math.min(10,s.streak);
+    setCoins(getCoins()+earn); renderStats();
+    play(sWin); msg(`You win, Pupsik! 👶💖  +${earn}💰 Tap Next.`);
+  } else { play(sLose); msg(`The word was “${secret}”. Tap Next.`); }
+}
+function submitRow(){
+  const guess=board[row].join("");
+  if(guess.length<WORD_LENGTH){ rowShake(); return msg("Not enough letters."); }
+  if(!WORDS.includes(guess)){ rowShake(); return msg("Not in list."); }
+
+  const s=secret.split(""), res=Array(WORD_LENGTH).fill("absent");
+  for(let i=0;i<WORD_LENGTH;i++){ if(guess[i]===s[i]){ res[i]="correct"; s[i]=null; } }
+  for(let i=0;i<WORD_LENGTH;i++){ if(res[i]==="correct") continue; const j=s.indexOf(guess[i]); if(j>-1){ res[i]="present"; s[j]=null; } }
+  for(let i=0;i<WORD_LENGTH;i++){ setTile(row,i,guess[i],res[i]); paintKey(guess[i],res[i]); }
+
+  if(guess===secret) return finish(true);
+  row++; col=0; if(row===MAX_GUESSES) finish(false);
+}
+function paintKey(ch,cls){
+  const keys=[...document.querySelectorAll(".key")];
+  const key=keys.find(b=>b.textContent.toLowerCase()===ch || (ch==="Back"&&b.textContent==="⌫"));
+  if(!key) return;
+  key.classList.add("used");
+  const rank={absent:1,present:2,correct:3}; const cur=rank[key.dataset.state]||0;
+  if(rank[cls]>cur){ key.dataset.state=cls; const rs=getComputedStyle(document.documentElement);
+    key.style.background=rs.getPropertyValue("--"+cls); key.style.color="#fff";
+  }
+}
+function rowShake(){ const r=el("#board").children[row]; r.classList.add("shake"); setTimeout(()=>r.classList.remove("shake"),300); }
+
+/* ---- input ---- */
+function onKey(k){
+  if(locked) return;
+  if(k==="Enter") return submitRow();
+  if(k==="Back"||k==="Backspace"){ if(col>0){ col--; board[row][col]=""; setTile(row,col,""); play(sType);} return; }
+  const ch=String(k).toLowerCase(); if(/^[a-z]$/.test(ch)&&col<WORD_LENGTH){ board[row][col]=ch; setTile(row,col,ch); play(sType); col++; }
+}
+document.addEventListener("keydown",e=>{ if(e.key==="Enter"||e.key==="Backspace"){ e.preventDefault(); onKey(e.key); } else if(/^[a-zA-Z]$/.test(e.key)) onKey(e.key); });
+
+/* ---- boosters ---- */
+function spend(cost){ const c=getCoins(); if(c<cost){ msg(`Not enough coins (${c}/${cost})`); return false; } setCoins(c-cost); renderStats(); return true; }
+el("#b-reveal").onclick=()=>{
+  if(locked) return;
+  if(!spend(25)) return;
+  // find a position not yet correct, fill it with the right letter
+  for(let i=0;i<WORD_LENGTH;i++){
+    if(board[row][i]!==secret[i]){
+      board[row][i]=secret[i]; setTile(row,i,secret[i],"present"); paintKey(secret[i],"present");
+      msg("Revealed a letter!"); return;
+    }
+  }
+  msg("Nothing to reveal.");
+};
+el("#b-extra").onclick=()=>{
+  if(!spend(40)) return;
+  MAX_GUESSES++; board.push(Array(WORD_LENGTH).fill("")); buildBoard();
+  // re-render current letters
+  for(let r=0;r<row+1;r++) for(let c=0;c<WORD_LENGTH;c++) setTile(r,c,board[r][c]||"");
+  msg("Extra guess added!");
+};
+el("#b-remove").onclick=()=>{
+  if(!spend(20)) return;
+  // mark 3 random letters that are not in secret
+  const alphabet="abcdefghijklmnopqrstuvwxyz".split("").filter(l=>!secret.includes(l));
+  for(let i=0;i<3&&alphabet.length;i++){
+    const l=alphabet.splice(Math.random()*alphabet.length|0,1)[0];
+    paintKey(l,"absent");
+  }
+  msg("Removed 3 wrong letters from keyboard.");
+};
+
+/* ---- words loading ----
+   Put a big list into words.txt (one word per line, lowercase).
+   We fallback to a small built-in list if fetch fails.
+*/
+const FALLBACK=[
+  "apple","candy","steam","music","smile","brave","pearl","plant","spice","charm",
+  "sweet","flirt","storm","water","honey","laugh","shine","dream","toast","tiger",
+  "lemon","grape","blush","sugar","light","spark","grace","fresh","crisp","daisy",
+  "petal","bloom","flame","berry","proud","cloud","heart","pinky","puppy","peach"
+];
+
+async function loadWords(){
+  try{
+    const r=await fetch("./words.txt",{cache:"no-store"});
+    if(!r.ok) throw 0;
+    const text=(await r.text()).trim().toLowerCase();
+    const lines=[...new Set(text.split(/\s+/).filter(w=>w.length===5 && /^[a-z]+$/.test(w)))];
+    if(lines.length>100){ WORDS=lines; ANSWERS=lines; return; }
+  }catch(e){}
+  WORDS=FALLBACK; ANSWERS=FALLBACK;
+}
+
+/* ---- boot ---- */
+if("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
+(async ()=>{
+  await loadWords();
+  pool=[...ANSWERS]; pickSecret(); startRound(); renderStats();
+  el("#new").onclick=()=>{ pickSecret(); startRound(); };
+})();
+</script>
+</body>
+</html>
+
